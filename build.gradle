@@ -1,0 +1,102 @@
+plugins {
+    id "dev.architectury.loom" version "1.17.493" apply false
+}
+
+apply from: "gradle/minecraft.gradle"
+if (switchingTarget) {
+    return
+}
+
+// For Unobfuscated Minecraft from 26.1
+def unobfuscated = !minecraft_version.startsWith("1.")
+apply plugin: unobfuscated ? "dev.architectury.loom-no-remap" : "dev.architectury.loom"
+
+if (unobfuscated) {
+    // The mod* configurations of the remapping Loom, so the dependencies read the same on every version
+    ["Api", "Implementation", "CompileOnly", "RuntimeOnly", "LocalRuntime"].each { bucket ->
+        def plain = configurations.findByName(bucket.uncapitalize())
+        if (plain != null && configurations.findByName("mod${bucket}") == null) {
+            plain.extendsFrom(configurations.create("mod${bucket}") { canBeConsumed = false; canBeResolved = false })
+        }
+    }
+}
+
+group = mod_group
+version = "${mod_version}+mc${minecraft_version}-fabric"
+base.archivesName = mod_name
+
+repositories {
+    mavenCentral()
+    maven { name = "Parchment"; url = "https://maven.parchmentmc.org" }
+    exclusiveContent {
+        forRepository { maven { name = "Modrinth"; url = "https://api.modrinth.com/maven" } }
+        filter { includeGroup "maven.modrinth" }
+    }
+}
+
+def parchmentVersion = findProperty("parchment_version")
+def visorMod = "maven.modrinth:visor:${visor_version}+mc${minecraft_version}-fabric"
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    if (!unobfuscated) {
+        mappings loom.layered {
+            officialMojangMappings()
+            if (parchmentVersion) {
+                parchment("org.parchmentmc.data:parchment-${minecraft_version}:${parchmentVersion}@zip")
+            }
+        }
+    }
+
+    modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+
+    modCompileOnly "${visorMod}:api"
+    modLocalRuntime visorMod
+
+    // JNA ships with Minecraft at runtime; only needed to compile the TsuicamKit binding
+    compileOnly "net.java.dev.jna:jna:5.17.0"
+    compileOnly "org.jetbrains:annotations:26.1.0"
+    compileOnly "org.projectlombok:lombok:1.18.46"
+    annotationProcessor "org.projectlombok:lombok:1.18.46"
+}
+
+if (!unobfuscated) {
+    def visorJar = configurations.detachedConfiguration(dependencies.create(visorMod))
+    dependencies {
+        localRuntime files({ zipTree(visorJar.singleFile).matching { include "META-INF/jars/*.jar"; exclude "META-INF/jars/fabric-*" }.files })
+    }
+}
+
+def javaVersion = java_version as int
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+    withSourcesJar()
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = javaVersion
+}
+
+// ---- ${...} placeholders ----------------------------------------------------------------------
+def placeholderKeys = new Properties()
+file("gradle.properties").withReader("UTF-8") { placeholderKeys.load(it) }
+def placeholders = placeholderKeys.stringPropertyNames()
+        .findAll { it ==~ /[A-Za-z_][A-Za-z0-9_]*/ }
+        .collectEntries { [(it): findProperty(it).toString()] }
+
+processResources {
+    inputs.properties(placeholders)
+    filesMatching("fabric.mod.json") { expand(placeholders) }
+    // TsuicamKit.dll is bundled in the jar and extracted to <game dir>/.tsuicam at startup
+    from(file("kit/bin/TsuicamKit.dll")) { into "natives" }
+}
+
+// ---- tsuicam adapter kit: the thin Java binding is in kit/ ------------------------
+sourceSets.main.java.srcDir "kit/bindings/java"
+tasks.named("processResources") {
+    doFirst {
+        if (!file("kit/bin/TsuicamKit.dll").exists()) {
+            throw new GradleException("kit/bin/TsuicamKit.dll is missing: see README")
+        }
+    }
+}

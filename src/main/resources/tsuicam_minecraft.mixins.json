@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.tsuicam.minecraft.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "LivingEntityRendererMixin",
+    "ThirdPersonTargetMixin",
+    "ThirdPersonProjectionMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
